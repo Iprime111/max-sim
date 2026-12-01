@@ -1,13 +1,6 @@
-use std::{io::Cursor, path::Path};
-
 use isa_core::{Address, RawInstruction, SizeType};
-use thiserror::Error;
-use tokio::{
-    fs::File,
-    io::{AsyncRead, AsyncReadExt},
-};
 
-use crate::raw::{RawBinaryHeader, RawBinaryHeaderError};
+use crate::raw::RawBinaryHeader;
 
 pub trait Section {
     type Data;
@@ -16,42 +9,51 @@ pub trait Section {
 }
 
 pub struct CodeSection {
-    instrs: Vec<RawInstruction>,
+    bytes: Vec<u8>,
 }
 
 impl CodeSection {
-    fn from_bytes(bytes: &[u8]) -> Self {
-        // The header validates the size and alignment before the section is read.
+    pub fn from_bytes(bytes: &[u8]) -> Self {
         SizeType::try_from(bytes.len()).expect("code section is too big");
+        assert!(
+            bytes.len().is_multiple_of(size_of::<RawInstruction>()),
+            "wrong alignment"
+        );
 
-        let (instructions, remainder) = bytes.as_chunks::<{ size_of::<RawInstruction>() }>();
-        assert!(remainder.is_empty(), "wrong alignment");
+        Self::from_validated_bytes(bytes.to_vec())
+    }
 
-        Self {
-            instrs: instructions
-                .iter()
-                .copied()
-                .map(RawInstruction::from_be_bytes)
-                .collect(),
-        }
+    /// Takes ownership of bytes whose size and alignment were already validated.
+    pub(crate) fn from_validated_bytes(bytes: Vec<u8>) -> Self {
+        Self { bytes }
     }
 }
 
 impl Section for CodeSection {
-    type Data = RawInstruction;
+    type Data = u8;
 
     fn size(&self) -> SizeType {
-        SizeType::try_from(self.instrs.len() * size_of::<Self::Data>())
-            .expect("code section size exceeds u16 limit")
+        SizeType::try_from(self.bytes.len()).expect("code section size exceeds u16 limit")
     }
 
     fn data(&self) -> &[Self::Data] {
-        &self.instrs
+        &self.bytes
     }
 }
 
 pub struct DataSection {
     bytes: Vec<u8>,
+}
+
+impl DataSection {
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        // The header validates the size and alignment before the section is read
+        SizeType::try_from(bytes.len()).expect("data section is too big");
+
+        Self {
+            bytes: bytes.iter().copied().collect(),
+        }
+    }
 }
 
 impl Section for DataSection {
@@ -66,100 +68,98 @@ impl Section for DataSection {
     }
 }
 
-pub struct LoadedBinary {
-    pub code: CodeSection,
-    pub cdata: DataSection,
-    pub data: DataSection,
-    pub dbg: DataSection,
+pub struct VirtualLayout {
+    cdata: Address,
+    smc: Address,
+    data: Address,
+    mem: Address,
+}
 
-    cdata_addr: Address,
-    smc_addr: Address,
-    data_addr: Address,
-    mem_addr: Address,
+impl VirtualLayout {
+    pub fn new(cdata: Address, smc: Address, data: Address, mem: Address) -> Self {
+        Self {
+            cdata,
+            smc,
+            data,
+            mem,
+        }
+    }
+
+    pub fn from_raw_header(header: &RawBinaryHeader) -> Self {
+        Self {
+            cdata: header.cdata,
+            smc: header.smc,
+            data: header.data,
+            mem: header.mem,
+        }
+    }
+
+    pub fn cdata(&self) -> Address {
+        self.cdata
+    }
+
+    pub fn smc(&self) -> Address {
+        self.smc
+    }
+
+    pub fn data(&self) -> Address {
+        self.data
+    }
+
+    pub fn mem(&self) -> Address {
+        self.mem
+    }
+}
+
+pub struct BinarySections {
+    code: CodeSection,
+    cdata: DataSection,
+    data: DataSection,
+    dbg: DataSection,
+}
+
+impl BinarySections {
+    pub fn new(code: CodeSection, cdata: DataSection, data: DataSection, dbg: DataSection) -> Self {
+        Self {
+            code,
+            cdata,
+            data,
+            dbg,
+        }
+    }
+
+    pub fn code(&self) -> &CodeSection {
+        &self.code
+    }
+
+    pub fn cdata(&self) -> &DataSection {
+        &self.cdata
+    }
+
+    pub fn data(&self) -> &DataSection {
+        &self.data
+    }
+
+    pub fn dbg(&self) -> &DataSection {
+        &self.dbg
+    }
+}
+
+pub struct LoadedBinary {
+    sections: BinarySections,
+    layout: VirtualLayout,
 }
 
 impl LoadedBinary {
-    pub fn cdata_addr(&self) -> Address {
-        self.cdata_addr
+    pub fn new(sections: BinarySections, layout: VirtualLayout) -> Self {
+        Self { sections, layout }
     }
 
-    pub fn smc_addr(&self) -> Address {
-        self.smc_addr
+    pub fn sections(&self) -> &BinarySections {
+        &self.sections
     }
 
-    pub fn data_addr(&self) -> Address {
-        self.data_addr
-    }
-
-    pub fn mem_addr(&self) -> Address {
-        self.mem_addr
-    }
-}
-
-pub struct BinaryLoader<R> {
-    stream: R,
-}
-
-#[derive(Error, Debug)]
-pub enum LoaderError {
-    #[error("file reading failed: {0}")]
-    FileReadError(#[from] std::io::Error),
-    #[error("file size ({:x}) is less than header size ({:x})", .0, RawBinaryHeader::HEADER_SIZE)]
-    FileTooSmall(usize),
-    #[error("file header is invalid: {0}")]
-    InvalidHeader(RawBinaryHeaderError),
-}
-
-impl<B: AsRef<[u8]> + Unpin> BinaryLoader<Cursor<B>> {
-    pub fn from_bytes(bytes: B) -> Self {
-        Self {
-            stream: Cursor::new(bytes),
-        }
-    }
-}
-
-impl BinaryLoader<File> {
-    pub async fn from_path(path: impl AsRef<Path>) -> Result<Self, LoaderError> {
-        Ok(Self {
-            stream: File::open(path).await?,
-        })
-    }
-}
-
-impl<R: AsyncRead + Unpin> BinaryLoader<R> {
-    pub async fn load(mut self) -> Result<LoadedBinary, LoaderError> {
-        let mut header_bytes = [0; RawBinaryHeader::HEADER_SIZE];
-        let mut remaining = header_bytes.as_mut_slice();
-        while !remaining.is_empty() {
-            if self.stream.read_buf(&mut remaining).await? == 0 {
-                return Err(LoaderError::FileTooSmall(
-                    RawBinaryHeader::HEADER_SIZE - remaining.len(),
-                ));
-            }
-        }
-        let header =
-            RawBinaryHeader::from_bytes(&header_bytes).map_err(LoaderError::InvalidHeader)?;
-
-        let code = CodeSection::from_bytes(&self.read_section(header.code_sz).await?);
-        let cdata = self.read_section(header.cdata_sz).await?;
-        let data = self.read_section(header.data_sz).await?;
-        let dbg = self.read_section(header.dbg_sz).await?;
-
-        Ok(LoadedBinary {
-            code,
-            cdata: DataSection { bytes: cdata },
-            data: DataSection { bytes: data },
-            dbg: DataSection { bytes: dbg },
-            cdata_addr: header.cdata,
-            smc_addr: header.smc,
-            data_addr: header.data,
-            mem_addr: header.mem,
-        })
-    }
-
-    async fn read_section(&mut self, size: SizeType) -> std::io::Result<Vec<u8>> {
-        let mut bytes = vec![0; usize::from(size)];
-        self.stream.read_exact(&mut bytes).await?;
-        Ok(bytes)
+    pub fn layout(&self) -> &VirtualLayout {
+        &self.layout
     }
 }

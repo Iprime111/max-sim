@@ -2,6 +2,7 @@ use isa_core::{Address, RawInstruction, SizeType};
 
 use thiserror::Error;
 
+use crate::{LoadedBinary, Section};
 use crate::raw::RawBinaryHeaderError::{CdataSizeTooBig, CodeSizeTooBig, DataSizeTooBig, EmptyCdataHasNonZeroSize, EmptyDataHasNonZeroSize, InvalidCodeSize, InvalidMagic};
 
 pub type Magic = [u8; 4];
@@ -44,6 +45,23 @@ impl RawBinaryHeader {
 
     pub const HEADER_SIZE: usize = size_of::<Self>();
     pub const VALID_MAGIC: Magic = *b"Toy1";
+
+    pub fn from_binary(binary: &LoadedBinary) -> Result<Self, RawBinaryHeaderError> {
+        let sections = binary.sections();
+        let layout = binary.layout();
+        Self {
+            magic: Self::VALID_MAGIC,
+            code_sz: sections.code().size(),
+            cdata: layout.cdata(),
+            cdata_sz: sections.cdata().size(),
+            smc: layout.smc(),
+            data: layout.data(),
+            data_sz: sections.data().size(),
+            mem: layout.mem(),
+            dbg_sz: sections.dbg().size(),
+        }
+        .validate()
+    }
 
     pub fn from_bytes(bytes: &[u8; Self::HEADER_SIZE]) -> Result<Self, RawBinaryHeaderError> {
         let mut res: Self = Self {
