@@ -1,4 +1,4 @@
-use isa_core::{Address, SizeType};
+use isa_core::{Address, RawInstruction, SizeType};
 
 use thiserror::Error;
 
@@ -39,7 +39,7 @@ pub enum RawBinaryHeaderError {
 }
 
 impl RawBinaryHeader {
-    const CODE_ALIGNMENT: SizeType = 4; 
+    const CODE_ALIGNMENT: SizeType = size_of::<RawInstruction>() as SizeType;
     const CODE_BEGIN: Address = 0x04;
 
     pub const HEADER_SIZE: usize = size_of::<Self>();
@@ -96,16 +96,23 @@ impl RawBinaryHeader {
             return Err(EmptyDataHasNonZeroSize(self.data_sz));
         }
 
-        if self.code_sz <= self.cdata - Self::CODE_BEGIN {
-            return Err(CodeSizeTooBig(self.code_sz, self.cdata - Self::CODE_BEGIN));
+        if self.cdata != 0 {
+            let code_capacity = self.cdata.saturating_sub(Self::CODE_BEGIN);
+            if self.code_sz > code_capacity {
+                return Err(CodeSizeTooBig(self.code_sz, code_capacity));
+            }
+
+            let cdata_capacity = self.smc.saturating_sub(self.cdata);
+            if self.cdata_sz > cdata_capacity {
+                return Err(CdataSizeTooBig(self.cdata_sz, cdata_capacity));
+            }
         }
 
-        if self.cdata_sz <= self.smc - self.cdata {
-            return Err(CdataSizeTooBig(self.cdata_sz, self.smc - self.cdata));
-        }
-
-        if self.data_sz <= self.mem - self.data {
-            return Err(DataSizeTooBig(self.data_sz, self.mem - self.data));
+        if self.data != 0 {
+            let data_capacity = self.mem.saturating_sub(self.data);
+            if self.data_sz > data_capacity {
+                return Err(DataSizeTooBig(self.data_sz, data_capacity));
+            }
         }
 
         Ok(self)

@@ -1,12 +1,13 @@
-use std::path::{Path, PathBuf};
+use std::{io::Cursor, path::Path};
 
 use isa_core::{Address, RawInstruction, SizeType};
 use thiserror::Error;
-use tokio::io::AsyncReadExt;
-
-use crate::{
-    binary::LoaderError::{FileReadError, FileTooSmall, InvalidHeader}, raw::{RawBinaryHeader, RawBinaryHeaderError},
+use tokio::{
+    fs::File,
+    io::{AsyncRead, AsyncReadExt},
 };
+
+use crate::raw::{RawBinaryHeader, RawBinaryHeaderError};
 
 pub trait Section {
     type Data;
@@ -14,8 +15,26 @@ pub trait Section {
     fn data(&self) -> &[Self::Data];
 }
 
-struct CodeSection {
+pub struct CodeSection {
     instrs: Vec<RawInstruction>,
+}
+
+impl CodeSection {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        // The header validates the size and alignment before the section is read.
+        SizeType::try_from(bytes.len()).expect("code section is too big");
+
+        let (instructions, remainder) = bytes.as_chunks::<{ size_of::<RawInstruction>() }>();
+        assert!(remainder.is_empty(), "wrong alignment");
+
+        Self {
+            instrs: instructions
+                .iter()
+                .copied()
+                .map(RawInstruction::from_be_bytes)
+                .collect(),
+        }
+    }
 }
 
 impl Section for CodeSection {
@@ -31,7 +50,7 @@ impl Section for CodeSection {
     }
 }
 
-struct DataSection {
+pub struct DataSection {
     bytes: Vec<u8>,
 }
 
@@ -77,8 +96,8 @@ impl LoadedBinary {
     }
 }
 
-pub struct BinaryLoader {
-    path: PathBuf,
+pub struct BinaryLoader<R> {
+    stream: R,
 }
 
 #[derive(Error, Debug)]
@@ -91,29 +110,56 @@ pub enum LoaderError {
     InvalidHeader(RawBinaryHeaderError),
 }
 
-impl BinaryLoader {
-    pub async fn load(&self) -> Result<LoadedBinary, LoaderError> {
-        let path_ref: &Path = self.path.as_ref();
-        let file_content = tokio::fs::read(path_ref)
-            .await
-            .map_err(|e| FileReadError(e))?;
+impl<B: AsRef<[u8]> + Unpin> BinaryLoader<Cursor<B>> {
+    pub fn from_bytes(bytes: B) -> Self {
+        Self {
+            stream: Cursor::new(bytes),
+        }
+    }
+}
 
-        let header = RawBinaryHeader::from_bytes(
-            file_content
-                .first_chunk()
-                .ok_or(FileTooSmall(file_content.len()))?,
-        ).map_err(|e| InvalidHeader(e))?;
+impl BinaryLoader<File> {
+    pub async fn from_path(path: impl AsRef<Path>) -> Result<Self, LoaderError> {
+        Ok(Self {
+            stream: File::open(path).await?,
+        })
+    }
+}
+
+impl<R: AsyncRead + Unpin> BinaryLoader<R> {
+    pub async fn load(mut self) -> Result<LoadedBinary, LoaderError> {
+        let mut header_bytes = [0; RawBinaryHeader::HEADER_SIZE];
+        let mut remaining = header_bytes.as_mut_slice();
+        while !remaining.is_empty() {
+            if self.stream.read_buf(&mut remaining).await? == 0 {
+                return Err(LoaderError::FileTooSmall(
+                    RawBinaryHeader::HEADER_SIZE - remaining.len(),
+                ));
+            }
+        }
+        let header =
+            RawBinaryHeader::from_bytes(&header_bytes).map_err(LoaderError::InvalidHeader)?;
+
+        let code = CodeSection::from_bytes(&self.read_section(header.code_sz).await?);
+        let cdata = self.read_section(header.cdata_sz).await?;
+        let data = self.read_section(header.data_sz).await?;
+        let dbg = self.read_section(header.dbg_sz).await?;
 
         Ok(LoadedBinary {
-            code: todo!(),
-            cdata: todo!(),
-            data: todo!(),
-            dbg: todo!(),
+            code,
+            cdata: DataSection { bytes: cdata },
+            data: DataSection { bytes: data },
+            dbg: DataSection { bytes: dbg },
             cdata_addr: header.cdata,
             smc_addr: header.smc,
             data_addr: header.data,
             mem_addr: header.mem,
         })
     }
-}
 
+    async fn read_section(&mut self, size: SizeType) -> std::io::Result<Vec<u8>> {
+        let mut bytes = vec![0; usize::from(size)];
+        self.stream.read_exact(&mut bytes).await?;
+        Ok(bytes)
+    }
+}
