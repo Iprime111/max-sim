@@ -1,0 +1,9 @@
+[package]
+name = "bin_loader"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+isa_core = { version = "0.1.0", path = "../isa_core" }
+thiserror.workspace = true
+tokio.workspace = true

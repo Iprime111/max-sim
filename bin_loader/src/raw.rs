@@ -1,0 +1,113 @@
+use isa_core::{Address, SizeType};
+
+use thiserror::Error;
+
+use crate::raw::RawBinaryHeaderError::{CdataSizeTooBig, CodeSizeTooBig, DataSizeTooBig, EmptyCdataHasNonZeroSize, EmptyDataHasNonZeroSize, InvalidCodeSize, InvalidMagic};
+
+pub type Magic = [u8; 4];
+
+#[derive(Debug, Clone)]
+#[repr(C)]
+pub struct RawBinaryHeader {
+    magic: Magic,
+    pub code_sz: SizeType,
+    pub cdata: Address,
+    pub cdata_sz: SizeType,
+    pub smc: Address,
+    pub data: Address,
+    pub data_sz: SizeType,
+    pub mem: Address,
+    pub dbg_sz: SizeType,
+}
+
+#[derive(Error, Debug)]
+pub enum RawBinaryHeaderError {
+    #[error("invalid magic: {0:?}")]
+    InvalidMagic(Magic),
+    #[error("invalid code size: {0:x}")]
+    InvalidCodeSize(SizeType),
+    #[error("empty cdata has non-zero size: {0:x}")]
+    EmptyCdataHasNonZeroSize(SizeType),
+    #[error("empty data has non-zero size: {0:x}")]
+    EmptyDataHasNonZeroSize(SizeType),
+    #[error("code_sz ({0:x}) is greater than cdata - 0x4 ({1:x})")]
+    CodeSizeTooBig(SizeType, SizeType),
+    #[error("cdata_sz ({0:x}) is greater than smc - cdata ({1:x})")]
+    CdataSizeTooBig(SizeType, SizeType),
+    #[error("data_sz ({0:x}) is greater than mem - data ({1:x})")]
+    DataSizeTooBig(SizeType, SizeType),
+}
+
+impl RawBinaryHeader {
+    const CODE_ALIGNMENT: SizeType = 4; 
+    const CODE_BEGIN: Address = 0x04;
+
+    pub const HEADER_SIZE: usize = size_of::<Self>();
+    pub const VALID_MAGIC: Magic = *b"Toy1";
+
+    pub fn from_bytes(bytes: &[u8; Self::HEADER_SIZE]) -> Result<Self, RawBinaryHeaderError> {
+        let mut res: Self = Self {
+            magic: Self::VALID_MAGIC,
+            code_sz: 0,
+            cdata: 0,
+            cdata_sz: 0,
+            smc: 0,
+            data: 0,
+            data_sz: 0,
+            mem: 0,
+            dbg_sz: 0,
+        };
+
+        unsafe {
+            let dst_ptr = (&mut res as *mut Self).cast::<u8>();
+            let src_ptr = bytes.as_ptr();
+            std::ptr::copy_nonoverlapping(src_ptr, dst_ptr, Self::HEADER_SIZE);
+        }
+        
+        res.validate()       
+    }
+
+    pub fn bytes(&self) -> [u8; Self::HEADER_SIZE] {
+        let mut res: [u8; Self::HEADER_SIZE] = [0; Self::HEADER_SIZE];
+
+        unsafe {
+            let dst_ptr = &mut res as *mut u8;
+            let src_ptr = (self as *const Self).cast::<u8>();
+            std::ptr::copy_nonoverlapping(src_ptr, dst_ptr, Self::HEADER_SIZE);
+        }
+        
+        res
+    }
+    
+    pub fn validate(self) -> Result<Self, RawBinaryHeaderError> {
+        if self.magic != Self::VALID_MAGIC {
+            return Err(InvalidMagic(self.magic));
+        }
+
+        if self.code_sz == 0 || self.code_sz % Self::CODE_ALIGNMENT != 0 {
+            return Err(InvalidCodeSize(self.code_sz));
+        }
+
+        if self.cdata == 0 && self.cdata_sz != 0 {
+            return Err(EmptyCdataHasNonZeroSize(self.cdata_sz));
+        }
+        
+        if self.data == 0 && self.data_sz != 0 {
+            return Err(EmptyDataHasNonZeroSize(self.data_sz));
+        }
+
+        if self.code_sz <= self.cdata - Self::CODE_BEGIN {
+            return Err(CodeSizeTooBig(self.code_sz, self.cdata - Self::CODE_BEGIN));
+        }
+
+        if self.cdata_sz <= self.smc - self.cdata {
+            return Err(CdataSizeTooBig(self.cdata_sz, self.smc - self.cdata));
+        }
+
+        if self.data_sz <= self.mem - self.data {
+            return Err(DataSizeTooBig(self.data_sz, self.mem - self.data));
+        }
+
+        Ok(self)
+    }
+}

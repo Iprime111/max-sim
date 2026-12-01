@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["bin_loader", "isa_core","sim"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["full"] }
