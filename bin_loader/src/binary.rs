@@ -1,12 +1,4 @@
-use isa_core::{Address, RawInstruction, SizeType};
-
-use crate::raw::RawBinaryHeader;
-
-pub trait Section {
-    type Data;
-    fn size(&self) -> SizeType;
-    fn data(&self) -> &[Self::Data];
-}
+use isa_core::{Address, Hart, RawInstruction, Section, SizeType};
 
 pub struct CodeSection {
     bytes: Vec<u8>,
@@ -23,7 +15,6 @@ impl CodeSection {
         Self::from_validated_bytes(bytes.to_vec())
     }
 
-    /// Takes ownership of bytes whose size and alignment were already validated.
     pub(crate) fn from_validated_bytes(bytes: Vec<u8>) -> Self {
         Self { bytes }
     }
@@ -31,6 +22,10 @@ impl CodeSection {
 
 impl Section for CodeSection {
     type Data = u8;
+
+    fn vaddr(&self) -> Address {
+        Hart::ENTRY_POINT
+    }
 
     fn size(&self) -> SizeType {
         SizeType::try_from(self.bytes.len()).expect("code section size exceeds u16 limit")
@@ -42,22 +37,27 @@ impl Section for CodeSection {
 }
 
 pub struct DataSection {
+    vaddr: Address,
     bytes: Vec<u8>,
 }
 
 impl DataSection {
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        // The header validates the size and alignment before the section is read
+    pub fn from_bytes(vaddr: Address, bytes: &[u8]) -> Self {
         SizeType::try_from(bytes.len()).expect("data section is too big");
 
         Self {
-            bytes: bytes.iter().copied().collect(),
+            vaddr,
+            bytes: bytes.to_vec(),
         }
     }
 }
 
 impl Section for DataSection {
     type Data = u8;
+
+    fn vaddr(&self) -> Address {
+        self.vaddr
+    }
 
     fn size(&self) -> SizeType {
         SizeType::try_from(self.bytes.len()).expect("data section size exceeds u16 limit")
@@ -68,63 +68,58 @@ impl Section for DataSection {
     }
 }
 
-pub struct VirtualLayout {
-    cdata: Address,
-    smc: Address,
-    data: Address,
-    mem: Address,
+pub struct UninitializedSection {
+    vaddr: Address,
+    size: SizeType,
 }
 
-impl VirtualLayout {
-    pub fn new(cdata: Address, smc: Address, data: Address, mem: Address) -> Self {
-        Self {
-            cdata,
-            smc,
-            data,
-            mem,
-        }
+impl UninitializedSection {
+    pub fn new(vaddr: Address, size: SizeType) -> Self {
+        Self { vaddr, size }
+    }
+}
+
+impl Section for UninitializedSection {
+    type Data = u8;
+
+    fn vaddr(&self) -> Address {
+        self.vaddr
     }
 
-    pub fn from_raw_header(header: &RawBinaryHeader) -> Self {
-        Self {
-            cdata: header.cdata,
-            smc: header.smc,
-            data: header.data,
-            mem: header.mem,
-        }
+    fn size(&self) -> SizeType {
+        self.size
     }
 
-    pub fn cdata(&self) -> Address {
-        self.cdata
-    }
-
-    pub fn smc(&self) -> Address {
-        self.smc
-    }
-
-    pub fn data(&self) -> Address {
-        self.data
-    }
-
-    pub fn mem(&self) -> Address {
-        self.mem
+    fn data(&self) -> &[Self::Data] {
+        &[]
     }
 }
 
 pub struct BinarySections {
     code: CodeSection,
     cdata: DataSection,
+    smc: UninitializedSection,
     data: DataSection,
+    mem: UninitializedSection,
     dbg: DataSection,
 }
 
 impl BinarySections {
-    pub fn new(code: CodeSection, cdata: DataSection, data: DataSection, dbg: DataSection) -> Self {
+    pub fn new(
+        code: CodeSection,
+        cdata: DataSection,
+        smc: UninitializedSection,
+        data: DataSection,
+        mem: UninitializedSection,
+        dbg: DataSection,
+    ) -> Self {
         Self {
             code,
             cdata,
+            smc,
             data,
-            dbg,
+            mem,
+            dbg: DataSection { vaddr: 0, ..dbg },
         }
     }
 
@@ -136,8 +131,16 @@ impl BinarySections {
         &self.cdata
     }
 
+    pub fn smc(&self) -> &UninitializedSection {
+        &self.smc
+    }
+
     pub fn data(&self) -> &DataSection {
         &self.data
+    }
+
+    pub fn mem(&self) -> &UninitializedSection {
+        &self.mem
     }
 
     pub fn dbg(&self) -> &DataSection {
@@ -147,19 +150,14 @@ impl BinarySections {
 
 pub struct LoadedBinary {
     sections: BinarySections,
-    layout: VirtualLayout,
 }
 
 impl LoadedBinary {
-    pub fn new(sections: BinarySections, layout: VirtualLayout) -> Self {
-        Self { sections, layout }
+    pub fn new(sections: BinarySections) -> Self {
+        Self { sections }
     }
 
     pub fn sections(&self) -> &BinarySections {
         &self.sections
-    }
-
-    pub fn layout(&self) -> &VirtualLayout {
-        &self.layout
     }
 }

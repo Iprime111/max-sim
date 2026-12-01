@@ -1,11 +1,12 @@
 use std::{io::Cursor, path::Path};
 
-use isa_core::SizeType;
+use isa_core::{Address, Memory, SizeType};
 use thiserror::Error;
 use tokio::{fs::File, io::AsyncReadExt};
 
 use crate::{
-    BinarySections, CodeSection, DataSection, LoadedBinary, RawBinaryHeaderError, VirtualLayout, raw::RawBinaryHeader
+    BinarySections, CodeSection, DataSection, LoadedBinary, RawBinaryHeaderError,
+    UninitializedSection, raw::RawBinaryHeader,
 };
 
 pub struct BinaryReader<R> {
@@ -52,16 +53,22 @@ impl<R: tokio::io::AsyncRead + Unpin> BinaryReader<R> {
         let header =
             RawBinaryHeader::from_bytes(&header_bytes).map_err(BinaryReaderError::InvalidHeader)?;
 
-        let layout = VirtualLayout::from_raw_header(&header);
-        
+        let smc_end = [header.data, header.mem]
+            .into_iter()
+            .find(|&addr| addr != 0)
+            .unwrap_or(Memory::PERIPHERAL_START)
+            .min(Memory::PERIPHERAL_START);
+
         let sections = BinarySections::new(
             CodeSection::from_validated_bytes(self.read_section(header.code_sz).await?),
-            DataSection::from_bytes(&self.read_section(header.cdata_sz).await?),
-            DataSection::from_bytes(&self.read_section(header.data_sz).await?),
-            DataSection::from_bytes(&self.read_section(header.dbg_sz).await?),
+            DataSection::from_bytes(header.cdata, &self.read_section(header.cdata_sz).await?),
+            uninitialized_section(header.smc, smc_end),
+            DataSection::from_bytes(header.data, &self.read_section(header.data_sz).await?),
+            uninitialized_section(header.mem, Memory::PERIPHERAL_START),
+            DataSection::from_bytes(0, &self.read_section(header.dbg_sz).await?),
         );
 
-        Ok(LoadedBinary::new(sections, layout))
+        Ok(LoadedBinary::new(sections))
     }
 
     async fn read_section(&mut self, size: SizeType) -> std::io::Result<Vec<u8>> {
@@ -69,4 +76,13 @@ impl<R: tokio::io::AsyncRead + Unpin> BinaryReader<R> {
         self.stream.read_exact(&mut bytes).await?;
         Ok(bytes)
     }
+}
+
+fn uninitialized_section(start: Address, end: Address) -> UninitializedSection {
+    let size = if start == 0 {
+        0
+    } else {
+        end.saturating_sub(start)
+    };
+    UninitializedSection::new(start, size)
 }

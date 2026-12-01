@@ -1,4 +1,4 @@
-use isa_core::{Address, RawInstruction, SizeType};
+use isa_core::{Address, Hart, RawInstruction, SizeType};
 
 use thiserror::Error;
 
@@ -41,23 +41,21 @@ pub enum RawBinaryHeaderError {
 
 impl RawBinaryHeader {
     const CODE_ALIGNMENT: SizeType = size_of::<RawInstruction>() as SizeType;
-    const CODE_BEGIN: Address = 0x04;
 
     pub const HEADER_SIZE: usize = size_of::<Self>();
     pub const VALID_MAGIC: Magic = *b"Toy1";
 
     pub fn from_binary(binary: &LoadedBinary) -> Result<Self, RawBinaryHeaderError> {
         let sections = binary.sections();
-        let layout = binary.layout();
         Self {
             magic: Self::VALID_MAGIC,
             code_sz: sections.code().size(),
-            cdata: layout.cdata(),
+            cdata: sections.cdata().vaddr(),
             cdata_sz: sections.cdata().size(),
-            smc: layout.smc(),
-            data: layout.data(),
+            smc: sections.smc().vaddr(),
+            data: sections.data().vaddr(),
             data_sz: sections.data().size(),
-            mem: layout.mem(),
+            mem: sections.mem().vaddr(),
             dbg_sz: sections.dbg().size(),
         }
         .validate()
@@ -115,7 +113,7 @@ impl RawBinaryHeader {
         }
 
         if self.cdata != 0 {
-            let code_capacity = self.cdata.saturating_sub(Self::CODE_BEGIN);
+            let code_capacity = self.cdata.saturating_sub(Hart::ENTRY_POINT);
             if self.code_sz > code_capacity {
                 return Err(CodeSizeTooBig(self.code_sz, code_capacity));
             }
