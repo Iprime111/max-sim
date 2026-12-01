@@ -1,6 +1,6 @@
 use std::{io::Cursor, path::Path};
 
-use isa_core::{Address, Memory, SizeType};
+use isa_core::SizeType;
 use thiserror::Error;
 use tokio::{fs::File, io::AsyncReadExt};
 
@@ -53,18 +53,15 @@ impl<R: tokio::io::AsyncRead + Unpin> BinaryReader<R> {
         let header =
             RawBinaryHeader::from_bytes(&header_bytes).map_err(BinaryReaderError::InvalidHeader)?;
 
-        let smc_end = [header.data, header.mem]
-            .into_iter()
-            .find(|&addr| addr != 0)
-            .unwrap_or(Memory::PERIPHERAL_START)
-            .min(Memory::PERIPHERAL_START);
-
         let sections = BinarySections::new(
-            CodeSection::from_validated_bytes(self.read_section(header.code_sz).await?),
+            CodeSection::from_validated_bytes(
+                self.read_section(header.code_sz).await?,
+                header.code_sz,
+            ),
             DataSection::from_bytes(header.cdata, &self.read_section(header.cdata_sz).await?),
-            uninitialized_section(header.smc, smc_end),
+            UninitializedSection::new(header.smc, 0),
             DataSection::from_bytes(header.data, &self.read_section(header.data_sz).await?),
-            uninitialized_section(header.mem, Memory::PERIPHERAL_START),
+            UninitializedSection::new(header.mem, 0),
             DataSection::from_bytes(0, &self.read_section(header.dbg_sz).await?),
         );
 
@@ -76,13 +73,4 @@ impl<R: tokio::io::AsyncRead + Unpin> BinaryReader<R> {
         self.stream.read_exact(&mut bytes).await?;
         Ok(bytes)
     }
-}
-
-fn uninitialized_section(start: Address, end: Address) -> UninitializedSection {
-    let size = if start == 0 {
-        0
-    } else {
-        end.saturating_sub(start)
-    };
-    UninitializedSection::new(start, size)
 }

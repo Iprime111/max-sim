@@ -1,22 +1,23 @@
-use isa_core::{Address, Hart, RawInstruction, Section, SizeType};
+use isa_core::{Address, Hart, Memory, RawInstruction, Section, SizeType};
 
 pub struct CodeSection {
+    size: SizeType,
     bytes: Vec<u8>,
 }
 
 impl CodeSection {
     pub fn from_bytes(bytes: &[u8]) -> Self {
-        SizeType::try_from(bytes.len()).expect("code section is too big");
+        let size = SizeType::try_from(bytes.len()).expect("code section is too big");
         assert!(
             bytes.len().is_multiple_of(size_of::<RawInstruction>()),
             "wrong alignment"
         );
 
-        Self::from_validated_bytes(bytes.to_vec())
+        Self::from_validated_bytes(bytes.to_vec(), size)
     }
 
-    pub(crate) fn from_validated_bytes(bytes: Vec<u8>) -> Self {
-        Self { bytes }
+    pub(crate) fn from_validated_bytes(bytes: Vec<u8>, size: SizeType) -> Self {
+        Self { size, bytes }
     }
 }
 
@@ -28,7 +29,7 @@ impl Section for CodeSection {
     }
 
     fn size(&self) -> SizeType {
-        SizeType::try_from(self.bytes.len()).expect("code section size exceeds u16 limit")
+        self.size
     }
 
     fn data(&self) -> &[Self::Data] {
@@ -38,15 +39,17 @@ impl Section for CodeSection {
 
 pub struct DataSection {
     vaddr: Address,
+    size: SizeType,
     bytes: Vec<u8>,
 }
 
 impl DataSection {
     pub fn from_bytes(vaddr: Address, bytes: &[u8]) -> Self {
-        SizeType::try_from(bytes.len()).expect("data section is too big");
+        let size = SizeType::try_from(bytes.len()).expect("data section is too big");
 
         Self {
             vaddr,
+            size,
             bytes: bytes.to_vec(),
         }
     }
@@ -60,7 +63,7 @@ impl Section for DataSection {
     }
 
     fn size(&self) -> SizeType {
-        SizeType::try_from(self.bytes.len()).expect("data section size exceeds u16 limit")
+        self.size
     }
 
     fn data(&self) -> &[Self::Data] {
@@ -106,13 +109,29 @@ pub struct BinarySections {
 
 impl BinarySections {
     pub fn new(
-        code: CodeSection,
-        cdata: DataSection,
-        smc: UninitializedSection,
-        data: DataSection,
-        mem: UninitializedSection,
+        mut code: CodeSection,
+        mut cdata: DataSection,
+        mut smc: UninitializedSection,
+        mut data: DataSection,
+        mut mem: UninitializedSection,
         dbg: DataSection,
     ) -> Self {
+        let mut end = Memory::PERIPHERAL_START;
+        for (address, size) in [
+            (mem.vaddr, &mut mem.size),
+            (data.vaddr, &mut data.size),
+            (smc.vaddr, &mut smc.size),
+            (cdata.vaddr, &mut cdata.size),
+            (code.vaddr(), &mut code.size),
+        ] {
+            if address == 0 {
+                continue;
+            }
+            // Keep each present section nonempty so memory can detect overlapping ranges.
+            *size = end.saturating_sub(address).max(*size).max(1);
+            end = address;
+        }
+
         Self {
             code,
             cdata,

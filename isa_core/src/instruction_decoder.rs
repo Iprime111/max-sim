@@ -1,15 +1,36 @@
 use crate::{BranchOutcome, Comparison, ExecutionError, InstructionSet, RawInstruction, Register};
 
 type Handler = fn(
-    &mut InstructionSet<'_>,
+    &mut InstructionSet,
     Register,
     Register,
     Register,
     u16,
 ) -> Result<BranchOutcome, ExecutionError>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstructionKind {
+    Add,
+    Sub,
+    Mul,
+    Modu,
+    Div,
+    Divu,
+    OrNot,
+    And,
+    Lsl,
+    Lsr,
+    Asr,
+    Cmp,
+    Brn,
+    Ld,
+    St,
+    Reserved,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Instruction {
+    kind: InstructionKind,
     handler: Handler,
     rd: Register,
     rs1: Register,
@@ -18,7 +39,11 @@ pub struct Instruction {
 }
 
 impl Instruction {
-    pub fn execute(&self, isa: &mut InstructionSet<'_>) -> Result<BranchOutcome, ExecutionError> {
+    pub fn kind(&self) -> InstructionKind {
+        self.kind
+    }
+
+    pub fn execute(&self, isa: &mut InstructionSet) -> Result<BranchOutcome, ExecutionError> {
         (self.handler)(isa, self.rd, self.rs1, self.rs2, self.imm)
     }
 }
@@ -27,8 +52,10 @@ pub struct InstructionDecoder;
 
 impl InstructionDecoder {
     pub fn decode(raw: RawInstruction) -> Instruction {
+        let (kind, handler) = OPCODES[(raw >> 28) as usize];
         Instruction {
-            handler: HANDLERS[(raw >> 28) as usize],
+            kind,
+            handler,
             rd: REGISTERS[((raw >> 24) & 0xf) as usize],
             rs1: REGISTERS[((raw >> 20) & 0xf) as usize],
             rs2: REGISTERS[((raw >> 16) & 0xf) as usize],
@@ -49,67 +76,72 @@ const COMPARISONS: [Comparison; 12] = {
     [Eq, Ne, Bn, Bs, Ls, Gt, Ge, Le, Bl, Ab, Be, Ae]
 };
 
-const HANDLERS: [Handler; 16] = [
-    |isa, rd, rs1, rs2, imm| {
-        isa.add(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.sub(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.mul(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.modu(rd, rs1, rs2, imm)?;
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.div(rd, rs1, rs2, imm)?;
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.divu(rd, rs1, rs2, imm)?;
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.ornot(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.and(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.lsl(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.lsr(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.asr(rd, rs1, rs2, imm);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        let condition = COMPARISONS
-            .get(usize::from(imm))
-            .copied()
-            .ok_or(ExecutionError::InvalidComparison(imm))?;
-        isa.cmp(rd, rs1, rs2, condition);
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| Ok(isa.brn(rd, rs1, rs2, imm)),
-    |isa, rd, rs1, rs2, imm| {
-        isa.ld(rd, rs1, rs2, imm)?;
-        Ok(BranchOutcome::Continue)
-    },
-    |isa, rd, rs1, rs2, imm| {
-        isa.st(rd, rs1, rs2, imm)?;
-        Ok(BranchOutcome::Continue)
-    },
-    |_, _, _, _, _| Err(ExecutionError::InvalidOpcode(0xf)),
-];
+const OPCODES: [(InstructionKind, Handler); 16] = {
+    use InstructionKind::*;
+    [
+        (Add, |isa, rd, rs1, rs2, imm| {
+            isa.add(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Sub, |isa, rd, rs1, rs2, imm| {
+            isa.sub(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Mul, |isa, rd, rs1, rs2, imm| {
+            isa.mul(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Modu, |isa, rd, rs1, rs2, imm| {
+            isa.modu(rd, rs1, rs2, imm)?;
+            Ok(BranchOutcome::Continue)
+        }),
+        (Div, |isa, rd, rs1, rs2, imm| {
+            isa.div(rd, rs1, rs2, imm)?;
+            Ok(BranchOutcome::Continue)
+        }),
+        (Divu, |isa, rd, rs1, rs2, imm| {
+            isa.divu(rd, rs1, rs2, imm)?;
+            Ok(BranchOutcome::Continue)
+        }),
+        (OrNot, |isa, rd, rs1, rs2, imm| {
+            isa.ornot(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (And, |isa, rd, rs1, rs2, imm| {
+            isa.and(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Lsl, |isa, rd, rs1, rs2, imm| {
+            isa.lsl(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Lsr, |isa, rd, rs1, rs2, imm| {
+            isa.lsr(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Asr, |isa, rd, rs1, rs2, imm| {
+            isa.asr(rd, rs1, rs2, imm);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Cmp, |isa, rd, rs1, rs2, imm| {
+            let condition = COMPARISONS
+                .get(usize::from(imm))
+                .copied()
+                .ok_or(ExecutionError::InvalidComparison(imm))?;
+            isa.cmp(rd, rs1, rs2, condition);
+            Ok(BranchOutcome::Continue)
+        }),
+        (Brn, |isa, rd, rs1, rs2, imm| Ok(isa.brn(rd, rs1, rs2, imm))),
+        (Ld, |isa, rd, rs1, rs2, imm| {
+            isa.ld(rd, rs1, rs2, imm)?;
+            Ok(BranchOutcome::Continue)
+        }),
+        (St, |isa, rd, rs1, rs2, imm| {
+            isa.st(rd, rs1, rs2, imm)?;
+            Ok(BranchOutcome::Continue)
+        }),
+        (Reserved, |_, _, _, _, _| {
+            Err(ExecutionError::InvalidOpcode(0xf))
+        }),
+    ]
+};

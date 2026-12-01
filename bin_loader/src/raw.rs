@@ -49,14 +49,14 @@ impl RawBinaryHeader {
         let sections = binary.sections();
         Self {
             magic: Self::VALID_MAGIC,
-            code_sz: sections.code().size(),
+            code_sz: sections.code().data().len() as SizeType,
             cdata: sections.cdata().vaddr(),
-            cdata_sz: sections.cdata().size(),
+            cdata_sz: sections.cdata().data().len() as SizeType,
             smc: sections.smc().vaddr(),
             data: sections.data().vaddr(),
-            data_sz: sections.data().size(),
+            data_sz: sections.data().data().len() as SizeType,
             mem: sections.mem().vaddr(),
-            dbg_sz: sections.dbg().size(),
+            dbg_sz: sections.dbg().data().len() as SizeType,
         }
         .validate()
     }

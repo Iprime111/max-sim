@@ -5,7 +5,7 @@ mod memory;
 mod types;
 
 pub use hart::{Hart, Register};
-pub use instruction_decoder::{Instruction, InstructionDecoder};
+pub use instruction_decoder::{Instruction, InstructionDecoder, InstructionKind};
 pub use instruction_set::{BranchOutcome, Comparison, ExecutionError, InstructionSet};
 pub use memory::{Memory, MemoryAccess, MemoryError, Permissions, Section};
 pub use types::{Address, RawInstruction, SizeType};
