@@ -54,7 +54,7 @@ impl Sim {
             (sections.mem(), READ_WRITE),
         ];
 
-        let mut memory = Memory::new();
+        let mut memory = Memory::default(); // Empty callbacks for now
         for (section, permissions) in mapped_sections.into_iter().rev() {
             if section.vaddr() == 0 && section.size() == 0 {
                 continue;
