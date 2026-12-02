@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::{Address, Hart, Memory, MemoryError, RawInstruction, Register};
+use crate::{Address, MemoryError, RawInstruction, Register, sim_context::SimContext};
 
 const INSTRUCTION_SIZE: Address = size_of::<RawInstruction>() as Address;
 
@@ -40,18 +40,18 @@ pub enum ExecutionError {
 }
 
 pub struct InstructionSet<'a> {
-    hart: &'a mut Hart,
-    memory: &'a mut Memory,
+    context: SimContext<'a>,
 }
 
 impl<'a> InstructionSet<'a> {
-    pub fn new(hart: &'a mut Hart, memory: &'a mut Memory) -> Self {
-        Self { hart, memory }
+    pub fn new(context: SimContext<'a>) -> Self {
+        Self { context }
     }
 
     pub fn add(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let value = self
-            .hart
+            .context
+            .hart()
             .read_register(rs1)
             .wrapping_add(self.operand(rs2, imm));
         self.write_result(rd, value);
@@ -59,14 +59,15 @@ impl<'a> InstructionSet<'a> {
 
     pub fn sub(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let value = self
-            .hart
+            .context
+            .hart()
             .read_register(rs1)
             .wrapping_sub(self.operand(rs2, imm));
         self.write_result(rd, value);
     }
 
     pub fn mul(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
-        let lhs = self.hart.read_register(rs1) as i16;
+        let lhs = self.context.hart().read_register(rs1) as i16;
         let rhs = self.operand(rs2, imm) as i16;
         self.write_result(rd, lhs.wrapping_mul(rhs) as u16);
     }
@@ -78,7 +79,7 @@ impl<'a> InstructionSet<'a> {
         rs2: Register,
         imm: u16,
     ) -> Result<(), ExecutionError> {
-        let lhs = self.hart.read_register(rs1);
+        let lhs = self.context.hart().read_register(rs1);
         let value = lhs
             .checked_rem(self.operand(rs2, imm))
             .ok_or(ExecutionError::DivisionByZero)?;
@@ -93,7 +94,7 @@ impl<'a> InstructionSet<'a> {
         rs2: Register,
         imm: u16,
     ) -> Result<(), ExecutionError> {
-        let lhs = self.hart.read_register(rs1) as i16;
+        let lhs = self.context.hart().read_register(rs1) as i16;
         let rhs = self.operand(rs2, imm) as i16;
         if rhs == 0 {
             return Err(ExecutionError::DivisionByZero);
@@ -109,7 +110,7 @@ impl<'a> InstructionSet<'a> {
         rs2: Register,
         imm: u16,
     ) -> Result<(), ExecutionError> {
-        let lhs = self.hart.read_register(rs1);
+        let lhs = self.context.hart().read_register(rs1);
         let value = lhs
             .checked_div(self.operand(rs2, imm))
             .ok_or(ExecutionError::DivisionByZero)?;
@@ -118,32 +119,35 @@ impl<'a> InstructionSet<'a> {
     }
 
     pub fn ornot(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
-        self.write_result(rd, self.hart.read_register(rs1) | !self.operand(rs2, imm));
+        let value = self.context.hart().read_register(rs1) | !self.operand(rs2, imm);
+        self.write_result(rd, value);
     }
 
     pub fn and(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
-        self.write_result(rd, self.hart.read_register(rs1) & self.operand(rs2, imm));
+        let value = self.context.hart().read_register(rs1) & self.operand(rs2, imm);
+        self.write_result(rd, value);
     }
 
     pub fn lsl(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let shift = self.operand(rs2, imm) % 16;
-        self.write_result(rd, self.hart.read_register(rs1) << shift);
+        self.write_result(rd, self.context.hart().read_register(rs1) << shift);
     }
 
     pub fn lsr(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let shift = self.operand(rs2, imm) % 16;
-        self.write_result(rd, self.hart.read_register(rs1) >> shift);
+        self.write_result(rd, self.context.hart().read_register(rs1) >> shift);
     }
 
     pub fn asr(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let shift = self.operand(rs2, imm) % 16;
-        let lhs = self.hart.read_register(rs1) as i16;
+        let lhs = self.context.hart().read_register(rs1) as i16;
         self.write_result(rd, (lhs >> shift) as u16);
     }
 
     pub fn cmp(&mut self, rd: Register, rs1: Register, rs2: Register, condition: Comparison) {
-        let lhs = self.hart.read_register(rs1);
-        let rhs = self.hart.read_register(rs2);
+        let hart = self.context.hart();
+        let lhs = hart.read_register(rs1);
+        let rhs = hart.read_register(rs2);
         let predicate = match condition {
             Comparison::Eq => lhs == rhs,
             Comparison::Ne => lhs != rhs,
@@ -164,16 +168,16 @@ impl<'a> InstructionSet<'a> {
     pub fn brn(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) -> BranchOutcome {
         let next_pc = self.next_pc();
         // The link is written before reading the branch operands, as in the ISA pseudocode
-        self.hart.write_register(rd, next_pc);
+        self.context.hart_mut().write_register(rd, next_pc);
 
-        if self.hart.read_register(rs1) != 0 {
-            self.hart.pc = next_pc;
+        if self.context.hart().read_register(rs1) != 0 {
+            self.context.hart_mut().pc = next_pc;
         } else {
             let target = self.operand(rs2, imm);
             if !target.is_multiple_of(INSTRUCTION_SIZE) {
                 return BranchOutcome::Halt;
             }
-            self.hart.pc = target;
+            self.context.hart_mut().pc = target;
         }
         BranchOutcome::Continue
     }
@@ -186,7 +190,7 @@ impl<'a> InstructionSet<'a> {
         imm: u16,
     ) -> Result<(), ExecutionError> {
         let address = self.memory_address(rs1, rs2, imm);
-        let value = self.memory.load_u16(address)?;
+        let value = self.context.memory().load_u16(address)?;
         self.write_result(rd, value);
         Ok(())
     }
@@ -199,29 +203,29 @@ impl<'a> InstructionSet<'a> {
         imm: u16,
     ) -> Result<(), ExecutionError> {
         let address = self.memory_address(rs1, rs2, imm);
-        let value = self.hart.read_register(rd);
-        self.memory.store_u16(address, value)?;
-        self.hart.pc = self.next_pc();
+        let value = self.context.hart().read_register(rd);
+        self.context.memory_mut().store_u16(address, value)?;
+        self.context.hart_mut().pc = self.next_pc();
         Ok(())
     }
 
     fn operand(&self, register: Register, imm: u16) -> u16 {
-        self.hart.read_register(register) | imm
+        self.context.hart().read_register(register) | imm
     }
 
     fn next_pc(&self) -> Address {
-        self.hart.pc.wrapping_add(INSTRUCTION_SIZE)
+        self.context.hart().pc.wrapping_add(INSTRUCTION_SIZE)
     }
 
     fn write_result(&mut self, register: Register, value: u16) {
-        self.hart.write_register(register, value);
-        self.hart.pc = self.next_pc();
+        self.context.hart_mut().write_register(register, value);
+        self.context.hart_mut().pc = self.next_pc();
     }
 
     fn memory_address(&self, rs1: Register, rs2: Register, imm: u16) -> Address {
-        self.hart
-            .read_register(rs1)
-            .wrapping_add(self.hart.read_register(rs2))
+        let hart = self.context.hart();
+        hart.read_register(rs1)
+            .wrapping_add(hart.read_register(rs2))
             .wrapping_add(imm)
     }
 }

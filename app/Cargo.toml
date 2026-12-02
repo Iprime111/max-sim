@@ -1,0 +1,14 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "sim"
+path = "src/main.rs"
+
+[dependencies]
+bin_loader = { path = "../bin_loader" }
+clap = { version = "4.6", features = ["derive"] }
+sim = { path = "../sim" }
+tokio.workspace = true

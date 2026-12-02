@@ -1,10 +1,8 @@
-mod simulator;
-
 use std::{error::Error, path::PathBuf};
 
 use bin_loader::BinaryReader;
 use clap::Parser;
-use simulator::Sim;
+use sim::Sim;
 
 #[derive(Parser)]
 struct Cli {

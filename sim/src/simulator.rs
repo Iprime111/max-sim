@@ -1,9 +1,11 @@
 use bin_loader::LoadedBinary;
 use isa_core::{
     Address, BranchOutcome, ExecutionError, Hart, InstructionDecoder, InstructionKind,
-    InstructionSet, Memory, MemoryError, Permissions, Section,
+    InstructionSet, Memory, MemoryError, Permissions, Section, SimContext,
 };
 use thiserror::Error;
+
+use crate::Events;
 
 const READ: Permissions = Permissions {
     read: true,
@@ -44,7 +46,7 @@ pub struct Sim {
 }
 
 impl Sim {
-    pub fn new(binary: &LoadedBinary) -> Result<Self, SimError> {
+    pub fn new(binary: &LoadedBinary, events: Events) -> Result<Self, SimError> {
         let sections = binary.sections();
         let mapped_sections: [(&dyn Section<Data = u8>, Permissions); 5] = [
             (sections.code(), READ_EXECUTE),
@@ -73,7 +75,7 @@ impl Sim {
 
     pub fn sim(&mut self) -> Result<(), SimError> {
         while self.sim_step()? == BranchOutcome::Continue {}
-        
+
         Ok(())
     }
 
@@ -87,10 +89,11 @@ impl Sim {
             .memory
             .fetch_instruction(pc)
             .map_err(|source| SimError::Fetch { pc, source })?;
-        
+
         let decoded_insn = InstructionDecoder::decode(raw_insn);
-        let mut isa = InstructionSet::new(&mut self.hart, &mut self.memory);
-        
+        let context = SimContext::new(&mut self.hart, &mut self.memory);
+        let mut isa = InstructionSet::new(context);
+
         let outcome = decoded_insn
             .execute(&mut isa)
             .map_err(|source| SimError::Execute {
@@ -98,7 +101,7 @@ impl Sim {
                 kind: decoded_insn.kind(),
                 source,
             })?;
-        
+
         self.halted = outcome == BranchOutcome::Halt;
         Ok(outcome)
     }
