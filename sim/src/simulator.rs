@@ -60,8 +60,12 @@ impl Sim {
         ];
 
         let mut memory = Memory::default();
-        
+
         for (section, permissions) in mapped_sections.into_iter().rev() {
+            if section.vaddr() == 0 && section.size() == 0 {
+                continue;
+            }
+            
             memory
                 .load_section(section, permissions)
                 .map_err(SimError::Load)?;

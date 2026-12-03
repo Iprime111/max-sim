@@ -1,14 +1,11 @@
-use isa_core::{Address, Hart, INSN_SIZE, SizeType};
-
+use isa_core::{Address, Hart, INSN_SIZE, Memory, SizeType};
 use thiserror::Error;
 
-use crate::{LoadedBinary, Section};
-use crate::raw::RawBinaryHeaderError::{CdataSizeTooBig, CodeSizeTooBig, DataSizeTooBig, EmptyCdataHasNonZeroSize, EmptyDataHasNonZeroSize, InvalidCodeSize, InvalidMagic};
+use crate::{LoadedBinary, Section, binary::segment_capacities};
 
 pub type Magic = [u8; 4];
 
 #[derive(Debug, Clone)]
-#[repr(C)]
 pub struct RawBinaryHeader {
     magic: Magic,
     pub code_sz: SizeType,
@@ -32,18 +29,21 @@ pub enum RawBinaryHeaderError {
     #[error("empty data has non-zero size: {0:#06x}")]
     EmptyDataHasNonZeroSize(SizeType),
     #[error(
-        "code_sz ({0:#06x}) is greater than cdata - {entry_point:#06x} ({1:#06x})",
-        entry_point = Hart::ENTRY_POINT
+        "segment start {address:#06x} must be greater than {previous:#06x} and below {limit:#06x}",
+        limit = Memory::PERIPHERAL_START
     )]
+    InvalidSegmentStart { address: Address, previous: Address },
+    #[error("code_sz ({0:#06x}) exceeds code segment capacity ({1:#06x})")]
     CodeSizeTooBig(SizeType, SizeType),
-    #[error("cdata_sz ({0:#06x}) is greater than smc - cdata ({1:#06x})")]
+    #[error("cdata_sz ({0:#06x}) exceeds CDATA segment capacity ({1:#06x})")]
     CdataSizeTooBig(SizeType, SizeType),
-    #[error("data_sz ({0:#06x}) is greater than mem - data ({1:#06x})")]
+    #[error("data_sz ({0:#06x}) exceeds DATA segment capacity ({1:#06x})")]
     DataSizeTooBig(SizeType, SizeType),
 }
 
 impl RawBinaryHeader {
-    pub const HEADER_SIZE: usize = size_of::<Self>();
+    // Toy1 magic followed by eight big-endian 16-bit fields.
+    pub const HEADER_SIZE: usize = size_of::<Magic>() + 8 * size_of::<u16>();
     pub const VALID_MAGIC: Magic = *b"Toy1";
 
     pub fn from_binary(binary: &LoadedBinary) -> Result<Self, RawBinaryHeaderError> {
@@ -63,73 +63,87 @@ impl RawBinaryHeader {
     }
 
     pub fn from_bytes(bytes: &[u8; Self::HEADER_SIZE]) -> Result<Self, RawBinaryHeaderError> {
-        let mut res: Self = Self {
-            magic: Self::VALID_MAGIC,
-            code_sz: 0,
-            cdata: 0,
-            cdata_sz: 0,
-            smc: 0,
-            data: 0,
-            data_sz: 0,
-            mem: 0,
-            dbg_sz: 0,
-        };
+        let [m0, m1, m2, m3, fields @ ..] = *bytes;
+        let [code_sz, cdata, cdata_sz, smc, data, data_sz, mem, dbg_sz] =
+            std::array::from_fn(|index| {
+                let offset = index * 2;
+                u16::from_be_bytes([fields[offset], fields[offset + 1]])
+            });
 
-        unsafe {
-            let dst_ptr = (&mut res as *mut Self).cast::<u8>();
-            let src_ptr = bytes.as_ptr();
-            std::ptr::copy_nonoverlapping(src_ptr, dst_ptr, Self::HEADER_SIZE);
+        Self {
+            magic: [m0, m1, m2, m3],
+            code_sz,
+            cdata,
+            cdata_sz,
+            smc,
+            data,
+            data_sz,
+            mem,
+            dbg_sz,
         }
-        
-        res.validate()       
+        .validate()
     }
 
     pub fn bytes(&self) -> [u8; Self::HEADER_SIZE] {
-        let mut res: [u8; Self::HEADER_SIZE] = [0; Self::HEADER_SIZE];
+        let mut bytes = [0; Self::HEADER_SIZE];
+        bytes[..self.magic.len()].copy_from_slice(&self.magic);
 
-        unsafe {
-            let dst_ptr = &mut res as *mut u8;
-            let src_ptr = (self as *const Self).cast::<u8>();
-            std::ptr::copy_nonoverlapping(src_ptr, dst_ptr, Self::HEADER_SIZE);
+        let fields = [
+            self.code_sz,
+            self.cdata,
+            self.cdata_sz,
+            self.smc,
+            self.data,
+            self.data_sz,
+            self.mem,
+            self.dbg_sz,
+        ];
+        for (slot, field) in bytes[self.magic.len()..].chunks_exact_mut(2).zip(fields) {
+            slot.copy_from_slice(&field.to_be_bytes());
         }
-        
-        res
+
+        bytes
     }
-    
+
     pub fn validate(self) -> Result<Self, RawBinaryHeaderError> {
+        use RawBinaryHeaderError::*;
+
         if self.magic != Self::VALID_MAGIC {
             return Err(InvalidMagic(self.magic));
         }
 
-        if self.code_sz == 0 || self.code_sz % INSN_SIZE as SizeType != 0 {
+        if self.code_sz == 0 || !self.code_sz.is_multiple_of(INSN_SIZE as SizeType) {
             return Err(InvalidCodeSize(self.code_sz));
         }
 
         if self.cdata == 0 && self.cdata_sz != 0 {
             return Err(EmptyCdataHasNonZeroSize(self.cdata_sz));
         }
-        
+
         if self.data == 0 && self.data_sz != 0 {
             return Err(EmptyDataHasNonZeroSize(self.data_sz));
         }
 
-        if self.cdata != 0 {
-            let code_capacity = self.cdata.saturating_sub(Hart::ENTRY_POINT);
-            if self.code_sz > code_capacity {
-                return Err(CodeSizeTooBig(self.code_sz, code_capacity));
-            }
+        let starts = [Hart::ENTRY_POINT, self.cdata, self.smc, self.data, self.mem];
+        let mut previous = Hart::ENTRY_POINT;
 
-            let cdata_capacity = self.smc.saturating_sub(self.cdata);
-            if self.cdata_sz > cdata_capacity {
-                return Err(CdataSizeTooBig(self.cdata_sz, cdata_capacity));
+        // Filter non-necessary segments and check address ranges
+        for address in starts.into_iter().skip(1).filter(|&address| address != 0) {
+            if address <= previous || address >= Memory::PERIPHERAL_START {
+                return Err(InvalidSegmentStart { address, previous });
             }
+            previous = address;
         }
 
-        if self.data != 0 {
-            let data_capacity = self.mem.saturating_sub(self.data);
-            if self.data_sz > data_capacity {
-                return Err(DataSizeTooBig(self.data_sz, data_capacity));
-            }
+        let [code, cdata, _, data, _] = segment_capacities(starts).map(Option::unwrap_or_default);
+        if self.code_sz > code {
+            return Err(CodeSizeTooBig(self.code_sz, code));
+        }
+        if self.cdata_sz > cdata {
+            return Err(CdataSizeTooBig(self.cdata_sz, cdata));
+        }
+        if self.data_sz > data {
+            return Err(DataSizeTooBig(self.data_sz, data));
         }
 
         Ok(self)

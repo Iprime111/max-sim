@@ -21,6 +21,8 @@ pub enum BinaryReaderError {
     FileTooSmall(usize),
     #[error("file header is invalid: {0}")]
     InvalidHeader(RawBinaryHeaderError),
+    #[error("unexpected bytes after the last declared section")]
+    TrailingBytes,
 }
 
 impl<B: AsRef<[u8]> + Unpin> BinaryReader<Cursor<B>> {
@@ -64,6 +66,11 @@ impl<R: tokio::io::AsyncRead + Unpin> BinaryReader<R> {
             UninitializedSection::new(header.mem, 0),
             DataSection::from_bytes(0, &self.read_section(header.dbg_sz).await?),
         );
+
+        let mut extra = [0];
+        if self.stream.read(&mut extra).await? != 0 {
+            return Err(BinaryReaderError::TrailingBytes);
+        }
 
         Ok(LoadedBinary::new(sections))
     }

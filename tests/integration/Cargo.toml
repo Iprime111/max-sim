@@ -8,6 +8,10 @@ publish = false
 name = "binary_roundtrip"
 path = "binary_roundtrip.rs"
 
+[[test]]
+name = "toymachine_spec"
+path = "toymachine_spec/main.rs"
+
 [dev-dependencies]
 bin_loader = { path = "../../bin_loader" }
 isa_core = { path = "../../isa_core" }

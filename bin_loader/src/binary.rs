@@ -2,6 +2,18 @@ use isa_core::{
     Address, Hart, INSN_SIZE, Instruction, InstructionEncoder, Memory, Section, SizeType,
 };
 
+pub(crate) fn segment_capacities(starts: [Address; 5]) -> [Option<SizeType>; 5] {
+    let mut capacities = [None; 5];
+    let mut end = Memory::PERIPHERAL_START;
+    for (start, capacity) in starts.into_iter().zip(&mut capacities).rev() {
+        if start != 0 {
+            *capacity = Some(end.saturating_sub(start));
+            end = start;
+        }
+    }
+    capacities
+}
+
 pub struct CodeSection {
     size: SizeType,
     bytes: Vec<u8>,
@@ -128,20 +140,20 @@ impl BinarySections {
         mut mem: UninitializedSection,
         dbg: DataSection,
     ) -> Self {
-        let mut end = Memory::PERIPHERAL_START;
-        for (address, size) in [
-            (mem.vaddr, &mut mem.size),
-            (data.vaddr, &mut data.size),
-            (smc.vaddr, &mut smc.size),
-            (cdata.vaddr, &mut cdata.size),
-            (code.vaddr(), &mut code.size),
-        ] {
-            if address == 0 {
-                continue;
+        let starts = [code.vaddr(), cdata.vaddr, smc.vaddr, data.vaddr, mem.vaddr];
+        let sizes = [
+            &mut code.size,
+            &mut cdata.size,
+            &mut smc.size,
+            &mut data.size,
+            &mut mem.size,
+        ];
+        
+        for (size, capacity) in sizes.into_iter().zip(segment_capacities(starts)) {
+            if let Some(capacity) = capacity {
+                // Keep invalid ranges visible to the memory loader for in-memory binaries.
+                *size = capacity.max(*size).max(1);
             }
-            // Keep each present section nonempty so memory can detect overlapping ranges.
-            *size = end.saturating_sub(address).max(*size).max(1);
-            end = address;
         }
 
         Self {
