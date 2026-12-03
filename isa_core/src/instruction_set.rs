@@ -1,8 +1,6 @@
 use thiserror::Error;
 
-use crate::{Address, MemoryError, RawInstruction, Register, sim_context::SimContext};
-
-const INSTRUCTION_SIZE: Address = size_of::<RawInstruction>() as Address;
+use crate::{Address, INSN_SIZE, MemoryError, Register, sim_context::SimContext};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comparison {
@@ -179,7 +177,7 @@ impl<'a> InstructionSet {
             self.context.hart_mut().pc = next_pc;
         } else {
             let target = self.operand(rs2, imm);
-            if !target.is_multiple_of(INSTRUCTION_SIZE) {
+            if !target.is_multiple_of(INSN_SIZE as Address) {
                 return BranchOutcome::Halt;
             }
             self.context.hart_mut().pc = target;
@@ -219,7 +217,7 @@ impl<'a> InstructionSet {
     }
 
     fn next_pc(&self) -> Address {
-        self.context.hart().pc.wrapping_add(INSTRUCTION_SIZE)
+        self.context.hart().pc.wrapping_add(INSN_SIZE as Address)
     }
 
     fn write_result(&mut self, register: Register, value: u16) {

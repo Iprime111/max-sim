@@ -1,4 +1,6 @@
-use isa_core::{Address, Hart, Memory, RawInstruction, Section, SizeType};
+use isa_core::{
+    Address, Hart, INSN_SIZE, Instruction, InstructionEncoder, Memory, Section, SizeType,
+};
 
 pub struct CodeSection {
     size: SizeType,
@@ -8,12 +10,22 @@ pub struct CodeSection {
 impl CodeSection {
     pub fn from_bytes(bytes: &[u8]) -> Self {
         let size = SizeType::try_from(bytes.len()).expect("code section is too big");
-        assert!(
-            bytes.len().is_multiple_of(size_of::<RawInstruction>()),
-            "wrong alignment"
-        );
+        assert!(bytes.len().is_multiple_of(INSN_SIZE), "wrong alignment");
 
         Self::from_validated_bytes(bytes.to_vec(), size)
+    }
+
+    pub fn from_instructions(instructions: &[Instruction]) -> Self {
+        let byte_len = instructions.len() * INSN_SIZE;
+        let size = SizeType::try_from(byte_len).expect("code section is too big");
+        let mut bytes = Vec::with_capacity(byte_len);
+
+        for instruction in instructions {
+            let raw = InstructionEncoder::encode_instruction(instruction);
+            bytes.extend_from_slice(&raw.to_be_bytes());
+        }
+
+        Self::from_validated_bytes(bytes, size)
     }
 
     pub(crate) fn from_validated_bytes(bytes: Vec<u8>, size: SizeType) -> Self {

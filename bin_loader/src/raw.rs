@@ -1,4 +1,4 @@
-use isa_core::{Address, Hart, RawInstruction, SizeType};
+use isa_core::{Address, Hart, INSN_SIZE, SizeType};
 
 use thiserror::Error;
 
@@ -43,8 +43,6 @@ pub enum RawBinaryHeaderError {
 }
 
 impl RawBinaryHeader {
-    const CODE_ALIGNMENT: SizeType = size_of::<RawInstruction>() as SizeType;
-
     pub const HEADER_SIZE: usize = size_of::<Self>();
     pub const VALID_MAGIC: Magic = *b"Toy1";
 
@@ -103,7 +101,7 @@ impl RawBinaryHeader {
             return Err(InvalidMagic(self.magic));
         }
 
-        if self.code_sz == 0 || self.code_sz % Self::CODE_ALIGNMENT != 0 {
+        if self.code_sz == 0 || self.code_sz % INSN_SIZE as SizeType != 0 {
             return Err(InvalidCodeSize(self.code_sz));
         }
 

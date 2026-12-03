@@ -1,0 +1,15 @@
+[package]
+name = "integration"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[test]]
+name = "binary_roundtrip"
+path = "binary_roundtrip.rs"
+
+[dev-dependencies]
+bin_loader = { path = "../../bin_loader" }
+isa_core = { path = "../../isa_core" }
+sim = { path = "../../sim" }
+tokio.workspace = true

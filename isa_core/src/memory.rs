@@ -2,7 +2,7 @@ use std::{borrow::Borrow, cmp::Ordering, collections::BTreeSet, fmt, ops::Range}
 
 use thiserror::Error;
 
-use crate::{Address, Hart, RawInstruction, SizeType};
+use crate::{Address, Hart, INSN_SIZE, RawInstruction, SizeType};
 
 /// The slice returned by `data()` can be shorter than `size()`.
 pub trait Section {
@@ -55,7 +55,7 @@ impl MemoryAccessParams {
     pub fn addr(&self) -> Address {
         self.addr
     }
-    
+
     pub fn width(&self) -> SizeType {
         self.width
     }
@@ -81,11 +81,11 @@ impl MemoryAccess {
     pub fn read(addr: Address, width: SizeType) -> Self {
         Self::Read(MemoryAccessParams { addr, width })
     }
-    
+
     pub fn write(addr: Address, width: SizeType) -> Self {
         Self::Write(MemoryAccessParams { addr, width })
     }
-    
+
     pub fn execute(addr: Address, width: SizeType) -> Self {
         Self::Execute(MemoryAccessParams { addr, width })
     }
@@ -110,7 +110,10 @@ impl Default for Memory {
 impl Memory {
     pub const PERIPHERAL_START: Address = 0xf000;
 
-    pub fn new(before_rw_access: Option<MemoryAccessCallback>, after_rw_access: Option<MemoryAccessCallback>) -> Self {
+    pub fn new(
+        before_rw_access: Option<MemoryAccessCallback>,
+        after_rw_access: Option<MemoryAccessCallback>,
+    ) -> Self {
         Self {
             bytes: vec![0; Self::PERIPHERAL_START as usize],
             regions: BTreeSet::new(),
@@ -162,9 +165,7 @@ impl Memory {
     }
 
     pub fn load_u16(&self, address: Address) -> Result<u16, MemoryError> {
-        Ok(u16::from_be_bytes(
-            self.read_bytes(address)?,
-        ))
+        Ok(u16::from_be_bytes(self.read_bytes(address)?))
     }
 
     pub fn store_u16(&mut self, address: Address, value: u16) -> Result<(), MemoryError> {
@@ -173,61 +174,63 @@ impl Memory {
         assert!(width <= usize::from(SizeType::MAX));
 
         let access = MemoryAccess::write(address, width as SizeType);
-        
+
         let range = self.check_access(access)?;
         self.bytes[range].copy_from_slice(&bytes);
 
         (*self.after_rw_access)(access);
-        
+
         Ok(())
     }
 
     pub fn fetch_instruction(&self, pc: Address) -> Result<RawInstruction, MemoryError> {
-        if !usize::from(pc).is_multiple_of(size_of::<RawInstruction>()) {
+        assert!(INSN_SIZE <= usize::from(SizeType::MAX));
+
+        if !usize::from(pc).is_multiple_of(INSN_SIZE) {
             return Err(MemoryError::UnalignedInstruction(pc));
         }
 
-        Ok(RawInstruction::from_be_bytes(
-            self.read_bytes(pc)?,
-        ))
+        Ok(RawInstruction::from_be_bytes({
+            // Can't use read_bytes because it uses MemoryAccess::Read instead of MemoryAccess:Execute
+            let access = MemoryAccess::execute(pc, INSN_SIZE as SizeType);
+
+            let range = self.check_access(access)?;
+            let mut bytes = [0; INSN_SIZE];
+            bytes.copy_from_slice(&self.bytes[range]);
+            bytes
+        }))
     }
 
-    fn read_bytes<const N: usize>(
-        &self,
-        addr: Address,
-    ) -> Result<[u8; N], MemoryError> {
+    fn read_bytes<const N: usize>(&self, addr: Address) -> Result<[u8; N], MemoryError> {
         assert!(N <= usize::from(SizeType::MAX));
 
         let access = MemoryAccess::read(addr, N as SizeType);
-        
+
         let range = self.check_access(access)?;
         let mut bytes = [0; N];
         bytes.copy_from_slice(&self.bytes[range]);
 
         (*self.after_rw_access)(access);
-        
+
         Ok(bytes)
     }
 
-    fn check_access(
-        &self,
-        access: MemoryAccess,
-    ) -> Result<Range<usize>, MemoryError> {
+    fn check_access(&self, access: MemoryAccess) -> Result<Range<usize>, MemoryError> {
         let (start, width) = match access {
-            access @ MemoryAccess::Read(MemoryAccessParams { addr, width }) => { 
+            access @ MemoryAccess::Read(MemoryAccessParams { addr, width }) => {
                 (*self.before_rw_access)(access);
                 (addr, width)
-            },
+            }
             access @ MemoryAccess::Write(MemoryAccessParams { addr, width }) => {
                 (*self.before_rw_access)(access);
                 (addr, width)
-            },
+            }
             MemoryAccess::Execute(MemoryAccessParams { addr, width }) => (addr, width),
         };
 
         let start = usize::from(start);
         let width = usize::from(width);
-        
+
         let range = start..start + width;
         let first = self
             .region_at_or_before(start)
@@ -261,7 +264,7 @@ impl Memory {
     pub fn set_before_rw_access(&mut self, callback: Option<MemoryAccessCallback>) {
         self.before_rw_access = Self::resolve_callback(callback)
     }
-    
+
     pub fn set_after_rw_access(&mut self, callback: Option<MemoryAccessCallback>) {
         self.after_rw_access = Self::resolve_callback(callback);
     }

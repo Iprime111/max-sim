@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "bin_loader", "isa_core", "sim"]
+members = ["app", "bin_loader", "isa_core", "sim", "tests/bin", "tests/integration"]
 
 [workspace.package]
 version = "0.1.0"

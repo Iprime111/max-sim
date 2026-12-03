@@ -1,5 +1,13 @@
 use crate::{BranchOutcome, Comparison, ExecutionError, InstructionSet, RawInstruction, Register};
 
+pub const INSN_SIZE: usize = size_of::<RawInstruction>();
+
+const OPCODE_SHIFT: u32 = 28;
+const RD_SHIFT: u32 = 24;
+const RS1_SHIFT: u32 = 20;
+const RS2_SHIFT: u32 = 16;
+const REGISTER_MASK: RawInstruction = 0xf;
+
 type Handler = fn(
     &mut InstructionSet,
     Register,
@@ -28,6 +36,17 @@ pub enum InstructionKind {
     Reserved,
 }
 
+impl InstructionKind {
+    fn opcode(self) -> usize {
+        // A little bit slow but still O(1) due to OPCODES constant size
+        // I'm too lazy to make additional arrays
+        OPCODES
+            .iter()
+            .position(|&(opcode_kind, _)| opcode_kind == self)
+            .expect("every instruction kind has an opcode")
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Instruction {
     kind: InstructionKind,
@@ -39,6 +58,24 @@ pub struct Instruction {
 }
 
 impl Instruction {
+    pub fn new(
+        kind: InstructionKind,
+        rd: Register,
+        rs1: Register,
+        rs2: Register,
+        imm: u16,
+    ) -> Self {
+        let (_, handler) = OPCODES[kind.opcode()];
+        Self {
+            kind,
+            handler,
+            rd,
+            rs1,
+            rs2,
+            imm,
+        }
+    }
+
     pub fn kind(&self) -> InstructionKind {
         self.kind
     }
@@ -52,15 +89,44 @@ pub struct InstructionDecoder;
 
 impl InstructionDecoder {
     pub fn decode(raw: RawInstruction) -> Instruction {
-        let (kind, handler) = OPCODES[(raw >> 28) as usize];
+        let (kind, handler) = OPCODES[(raw >> OPCODE_SHIFT) as usize];
         Instruction {
             kind,
             handler,
-            rd: REGISTERS[((raw >> 24) & 0xf) as usize],
-            rs1: REGISTERS[((raw >> 20) & 0xf) as usize],
-            rs2: REGISTERS[((raw >> 16) & 0xf) as usize],
+            rd: REGISTERS[((raw >> RD_SHIFT) & REGISTER_MASK) as usize],
+            rs1: REGISTERS[((raw >> RS1_SHIFT) & REGISTER_MASK) as usize],
+            rs2: REGISTERS[((raw >> RS2_SHIFT) & REGISTER_MASK) as usize],
             imm: raw as u16,
         }
+    }
+}
+
+pub struct InstructionEncoder;
+
+impl InstructionEncoder {
+    pub fn encode_instruction(instruction: &Instruction) -> RawInstruction {
+        Self::encode(
+            instruction.kind,
+            instruction.rd,
+            instruction.rs1,
+            instruction.rs2,
+            instruction.imm,
+        )
+    }
+
+    pub fn encode(
+        kind: InstructionKind,
+        rd: Register,
+        rs1: Register,
+        rs2: Register,
+        imm: u16,
+    ) -> RawInstruction {
+        let opcode = kind.opcode() as RawInstruction;
+        (opcode << OPCODE_SHIFT)
+            | ((rd as RawInstruction) << RD_SHIFT)
+            | ((rs1 as RawInstruction) << RS1_SHIFT)
+            | ((rs2 as RawInstruction) << RS2_SHIFT)
+            | RawInstruction::from(imm)
     }
 }
 
