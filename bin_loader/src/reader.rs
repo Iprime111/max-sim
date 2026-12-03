@@ -17,7 +17,7 @@ pub struct BinaryReader<R> {
 pub enum BinaryReaderError {
     #[error("file reading failed: {0}")]
     FileReadError(#[from] std::io::Error),
-    #[error("file size ({:x}) is less than header size ({:x})", .0, RawBinaryHeader::HEADER_SIZE)]
+    #[error("file size ({:#06x}) is less than header size ({:#06x})", .0, RawBinaryHeader::HEADER_SIZE)]
     FileTooSmall(usize),
     #[error("file header is invalid: {0}")]
     InvalidHeader(RawBinaryHeaderError),

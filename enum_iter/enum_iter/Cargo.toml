@@ -1,0 +1,7 @@
+[package]
+name = "enum_iter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+enum_iter_macro = { path = "../enum_iter_macro" }

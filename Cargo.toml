@@ -1,6 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["app", "bin_loader", "isa_core", "sim", "tests/bin", "tests/integration"]
+members = [
+    "app",
+    "bin_loader",
+    "enum_iter/enum_iter",
+    "enum_iter/enum_iter_macro",
+    "isa_core",
+    "sim",
+    "tests/bin",
+    "tests/integration",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,3 +18,4 @@ edition = "2024"
 [workspace.dependencies]
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
+enum_iter = { path = "enum_iter/enum_iter" }

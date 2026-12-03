@@ -78,6 +78,10 @@ impl Sim {
         .register_memory_callbacks())
     }
 
+    pub fn context(&self) -> SimContext {
+        self.context.clone()
+    }
+
     pub fn sim(&mut self) -> Result<(), SimError> {
         while self.sim_step()? == BranchOutcome::Continue {}
 

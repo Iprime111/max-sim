@@ -4,6 +4,7 @@ use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use bin_loader::BinaryReader;
 use clap::Parser;
+use isa_core::Register;
 use sim::{Events, Sim};
 
 #[derive(Parser)]
@@ -35,6 +36,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let mut sim = Sim::new(&binary, events)?;
     sim.sim()?;
+
+    println!("\nREGDUMP:");
+    let context = sim.context();
+    Register::iter().for_each(|reg| {
+        let name = format!("{reg:?}");
+        println!("{name:>3}: {:#06x}", context.hart().read_register(reg));
+    });
 
     Ok(())
 }

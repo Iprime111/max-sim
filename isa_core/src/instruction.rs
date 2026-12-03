@@ -1,3 +1,5 @@
+use enum_iter::EnumIter;
+
 use crate::{BranchOutcome, Comparison, ExecutionError, InstructionSet, RawInstruction, Register};
 
 pub const INSN_SIZE: usize = size_of::<RawInstruction>();
@@ -16,7 +18,7 @@ type Handler = fn(
     u16,
 ) -> Result<BranchOutcome, ExecutionError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
 pub enum InstructionKind {
     Add,
     Sub,

@@ -1,8 +1,9 @@
+use enum_iter::EnumIter;
 use thiserror::Error;
 
 use crate::{Address, INSN_SIZE, MemoryError, Register, sim_context::SimContext};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
 pub enum Comparison {
     Eq,
     Ne,

@@ -1,6 +1,8 @@
+use enum_iter::EnumIter;
+
 use crate::Address;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
 pub enum Register {
     R0,
     R1,
