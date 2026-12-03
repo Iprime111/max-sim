@@ -25,17 +25,20 @@ pub struct RawBinaryHeader {
 pub enum RawBinaryHeaderError {
     #[error("invalid magic: {0:?}")]
     InvalidMagic(Magic),
-    #[error("invalid code size: {0:x}")]
+    #[error("invalid code size: {0:#06x}")]
     InvalidCodeSize(SizeType),
-    #[error("empty cdata has non-zero size: {0:x}")]
+    #[error("empty cdata has non-zero size: {0:#06x}")]
     EmptyCdataHasNonZeroSize(SizeType),
-    #[error("empty data has non-zero size: {0:x}")]
+    #[error("empty data has non-zero size: {0:#06x}")]
     EmptyDataHasNonZeroSize(SizeType),
-    #[error("code_sz ({0:x}) is greater than cdata - 0x4 ({1:x})")]
+    #[error(
+        "code_sz ({0:#06x}) is greater than cdata - {entry_point:#06x} ({1:#06x})",
+        entry_point = Hart::ENTRY_POINT
+    )]
     CodeSizeTooBig(SizeType, SizeType),
-    #[error("cdata_sz ({0:x}) is greater than smc - cdata ({1:x})")]
+    #[error("cdata_sz ({0:#06x}) is greater than smc - cdata ({1:#06x})")]
     CdataSizeTooBig(SizeType, SizeType),
-    #[error("data_sz ({0:x}) is greater than mem - data ({1:x})")]
+    #[error("data_sz ({0:#06x}) is greater than mem - data ({1:#06x})")]
     DataSizeTooBig(SizeType, SizeType),
 }
 

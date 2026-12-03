@@ -1,7 +1,7 @@
 use isa_core::{Instruction, MemoryAccess, SimContext};
 
-pub type SimCallback<T> = Box<dyn Fn(T, SimContext<'_>) -> ()>;
-type OptSimCallback<T> = Option<SimCallback<T>>;
+type SimCallbackBoxed<T> = Box<dyn Fn(T, SimContext) -> ()>;
+type OptSimCallback<T> = Option<SimCallbackBoxed<T>>;
 
 #[derive(Default)]
 pub struct Events {
@@ -17,23 +17,19 @@ impl Events {
         Self::default()
     }
 
-    pub fn before_rw_access(mut self, cb: SimCallback<MemoryAccess>) -> Self {
-        self.before_rw_access = Some(cb);
-        self
+    pub fn before_rw_access(&mut self, cb: impl Fn(MemoryAccess, SimContext) -> () + 'static) {
+        self.before_rw_access = Some(Box::new(cb));
     }
 
-    pub fn after_rw_access(mut self, cb: SimCallback<MemoryAccess>) -> Self {
-        self.after_rw_access = Some(cb);
-        self
+    pub fn after_rw_access(&mut self, cb: impl Fn(MemoryAccess, SimContext) -> () + 'static) {
+        self.after_rw_access = Some(Box::new(cb));
     }
 
-    pub fn before_instr_exec(mut self, cb: SimCallback<Instruction>) -> Self {
-        self.before_instr_exec = Some(cb);
-        self
+    pub fn before_instr_exec(&mut self, cb: impl Fn(Instruction, SimContext) -> () + 'static) {
+        self.before_instr_exec = Some(Box::new(cb));
     }
 
-    pub fn after_instr_exec(mut self, cb: SimCallback<Instruction>) -> Self {
-        self.after_instr_exec = Some(cb);
-        self
+    pub fn after_instr_exec(&mut self, cb: impl Fn(Instruction, SimContext) -> () + 'static) {
+        self.after_instr_exec = Some(Box::new(cb));
     }
 }

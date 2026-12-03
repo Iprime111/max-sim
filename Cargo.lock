@@ -58,6 +58,7 @@ version = "0.1.0"
 dependencies = [
  "bin_loader",
  "clap",
+ "isa_core",
  "sim",
  "tokio",
 ]

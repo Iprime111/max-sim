@@ -1,4 +1,4 @@
-use std::{borrow::Borrow, cmp::Ordering, collections::BTreeSet, ops::Range};
+use std::{borrow::Borrow, cmp::Ordering, collections::BTreeSet, fmt, ops::Range};
 
 use thiserror::Error;
 
@@ -45,10 +45,10 @@ impl Permissions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct MemoryAccessParams {
     addr: Address,
-    width: SizeType, 
+    width: SizeType,
 }
 
 impl MemoryAccessParams {
@@ -58,6 +58,15 @@ impl MemoryAccessParams {
     
     pub fn width(&self) -> SizeType {
         self.width
+    }
+}
+
+impl fmt::Debug for MemoryAccessParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MemoryAccessParams")
+            .field("addr", &format_args!("{:#06x}", self.addr))
+            .field("width", &format_args!("{:#06x}", self.width))
+            .finish()
     }
 }
 
@@ -105,8 +114,8 @@ impl Memory {
         Self {
             bytes: vec![0; Self::PERIPHERAL_START as usize],
             regions: BTreeSet::new(),
-            before_rw_access: before_rw_access.unwrap_or(Box::new(|_| {})),
-            after_rw_access: after_rw_access.unwrap_or(Box::new(|_| {})),
+            before_rw_access: Self::resolve_callback(before_rw_access),
+            after_rw_access: Self::resolve_callback(after_rw_access),
         }
     }
 
@@ -247,6 +256,18 @@ impl Memory {
 
     fn region_at_or_before(&self, address: usize) -> Option<&Region> {
         self.regions.range(..=address).next_back()
+    }
+
+    pub fn set_before_rw_access(&mut self, callback: Option<MemoryAccessCallback>) {
+        self.before_rw_access = Self::resolve_callback(callback)
+    }
+    
+    pub fn set_after_rw_access(&mut self, callback: Option<MemoryAccessCallback>) {
+        self.after_rw_access = Self::resolve_callback(callback);
+    }
+
+    fn resolve_callback(callback: Option<MemoryAccessCallback>) -> MemoryAccessCallback {
+        callback.unwrap_or(Box::new(|_| {}))
     }
 }
 

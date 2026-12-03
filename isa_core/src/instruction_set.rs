@@ -39,12 +39,12 @@ pub enum ExecutionError {
     InvalidComparison(u16),
 }
 
-pub struct InstructionSet<'a> {
-    context: SimContext<'a>,
+pub struct InstructionSet {
+    context: SimContext,
 }
 
-impl<'a> InstructionSet<'a> {
-    pub fn new(context: SimContext<'a>) -> Self {
+impl<'a> InstructionSet {
+    pub fn new(context: SimContext) -> Self {
         Self { context }
     }
 
@@ -130,12 +130,14 @@ impl<'a> InstructionSet<'a> {
 
     pub fn lsl(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let shift = self.operand(rs2, imm) % 16;
-        self.write_result(rd, self.context.hart().read_register(rs1) << shift);
+        let val = self.context.hart().read_register(rs1) << shift;
+        self.write_result(rd, val);
     }
 
     pub fn lsr(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
         let shift = self.operand(rs2, imm) % 16;
-        self.write_result(rd, self.context.hart().read_register(rs1) >> shift);
+        let val = self.context.hart().read_register(rs1) >> shift;
+        self.write_result(rd, val);
     }
 
     pub fn asr(&mut self, rd: Register, rs1: Register, rs2: Register, imm: u16) {
@@ -145,23 +147,26 @@ impl<'a> InstructionSet<'a> {
     }
 
     pub fn cmp(&mut self, rd: Register, rs1: Register, rs2: Register, condition: Comparison) {
-        let hart = self.context.hart();
-        let lhs = hart.read_register(rs1);
-        let rhs = hart.read_register(rs2);
-        let predicate = match condition {
-            Comparison::Eq => lhs == rhs,
-            Comparison::Ne => lhs != rhs,
-            Comparison::Bn => lhs & rhs == 0,
-            Comparison::Bs => lhs & rhs != 0,
-            Comparison::Ls => (lhs as i16) < (rhs as i16),
-            Comparison::Gt => (lhs as i16) > (rhs as i16),
-            Comparison::Ge => (lhs as i16) >= (rhs as i16),
-            Comparison::Le => (lhs as i16) <= (rhs as i16),
-            Comparison::Bl => lhs < rhs,
-            Comparison::Ab => lhs > rhs,
-            Comparison::Be => lhs <= rhs,
-            Comparison::Ae => lhs >= rhs,
+        let predicate = {
+            let hart = self.context.hart();
+            let lhs = hart.read_register(rs1);
+            let rhs = hart.read_register(rs2);
+            match condition {
+                Comparison::Eq => lhs == rhs,
+                Comparison::Ne => lhs != rhs,
+                Comparison::Bn => lhs & rhs == 0,
+                Comparison::Bs => lhs & rhs != 0,
+                Comparison::Ls => (lhs as i16) < (rhs as i16),
+                Comparison::Gt => (lhs as i16) > (rhs as i16),
+                Comparison::Ge => (lhs as i16) >= (rhs as i16),
+                Comparison::Le => (lhs as i16) <= (rhs as i16),
+                Comparison::Bl => lhs < rhs,
+                Comparison::Ab => lhs > rhs,
+                Comparison::Be => lhs <= rhs,
+                Comparison::Ae => lhs >= rhs,
+            }
         };
+        
         self.write_result(rd, u16::from(!predicate));
     }
 

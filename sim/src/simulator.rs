@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use bin_loader::LoadedBinary;
 use isa_core::{
     Address, BranchOutcome, ExecutionError, Hart, InstructionDecoder, InstructionKind,
@@ -40,8 +42,9 @@ pub enum SimError {
 }
 
 pub struct Sim {
-    hart: Hart,
-    memory: Memory,
+    context: SimContext,
+    events: Rc<RefCell<Events>>,
+    isa: InstructionSet,
     halted: bool,
 }
 
@@ -56,21 +59,23 @@ impl Sim {
             (sections.mem(), READ_WRITE),
         ];
 
-        let mut memory = Memory::default(); // Empty callbacks for now
+        let mut memory = Memory::default();
+        
         for (section, permissions) in mapped_sections.into_iter().rev() {
-            if section.vaddr() == 0 && section.size() == 0 {
-                continue;
-            }
             memory
                 .load_section(section, permissions)
                 .map_err(SimError::Load)?;
         }
 
+        let context = SimContext::new(Hart::new(), memory);
+        
         Ok(Self {
-            hart: Hart::new(),
-            memory,
+            context: context.clone(),
+            events: Rc::new(RefCell::new(events)),
+            isa: InstructionSet::new(context.clone()),
             halted: false,
-        })
+        }
+        .register_memory_callbacks())
     }
 
     pub fn sim(&mut self) -> Result<(), SimError> {
@@ -83,26 +88,63 @@ impl Sim {
         if self.halted {
             return Ok(BranchOutcome::Halt);
         }
-
-        let pc = self.hart.pc();
+        
+        let pc = self.context.hart().pc();
         let raw_insn = self
-            .memory
+            .context
+            .memory()
             .fetch_instruction(pc)
             .map_err(|source| SimError::Fetch { pc, source })?;
 
         let decoded_insn = InstructionDecoder::decode(raw_insn);
-        let context = SimContext::new(&mut self.hart, &mut self.memory);
-        let mut isa = InstructionSet::new(context);
+
+        if let Some(cb) = &self.events.borrow().before_instr_exec {
+            (*cb)(decoded_insn.clone(), self.context.clone());
+        }
 
         let outcome = decoded_insn
-            .execute(&mut isa)
+            .execute(&mut self.isa)
             .map_err(|source| SimError::Execute {
                 pc,
                 kind: decoded_insn.kind(),
                 source,
             })?;
 
+        if let Some(cb) = &self.events.borrow().after_instr_exec {
+            (*cb)(decoded_insn.clone(), self.context.clone());
+        }
+        
         self.halted = outcome == BranchOutcome::Halt;
         Ok(outcome)
+    }
+
+    fn register_memory_callbacks(mut self) -> Self {
+        {
+            let context_clone = self.context.clone();
+            let events_clone = self.events.clone();
+
+            self.context
+                .memory_mut()
+                .set_before_rw_access(Some(Box::new(move |access| {
+                    if let Some(cb) =  &events_clone.borrow().before_rw_access {
+                        (*cb)(access, context_clone.clone());
+                    }
+                })));
+        }
+
+        {
+            let context_clone = self.context.clone();
+            let events_clone = self.events.clone();
+
+            self.context
+                .memory_mut()
+                .set_after_rw_access(Some(Box::new(move |access| {
+                    if let Some(cb) = &events_clone.borrow().after_rw_access {
+                        (*cb)(access, context_clone.clone());
+                    }
+                })));
+        }
+
+        self
     }
 }

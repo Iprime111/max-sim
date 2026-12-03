@@ -1,8 +1,10 @@
-use std::{error::Error, path::PathBuf};
+mod trace;
+
+use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use bin_loader::BinaryReader;
 use clap::Parser;
-use sim::Sim;
+use sim::{Events, Sim};
 
 #[derive(Parser)]
 struct Cli {
@@ -12,10 +14,27 @@ struct Cli {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> ExitCode {
+    if let Err(error) = run().await {
+        eprintln!("Error: {error}");
+        return ExitCode::FAILURE;
+    }
+
+    ExitCode::SUCCESS
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
     let cli = Cli::parse();
     let binary = BinaryReader::from_path(cli.bin).await?.load().await?;
-    let mut sim = Sim::new(&binary)?;
+
+    let mut events = Events::new();
+    events.before_instr_exec(trace::before_instr_exec);
+    events.after_instr_exec(trace::after_instr_exec);
+    events.before_rw_access(trace::before_rw_access);
+    events.after_rw_access(trace::after_rw_access);
+
+    let mut sim = Sim::new(&binary, events)?;
     sim.sim()?;
+
     Ok(())
 }
